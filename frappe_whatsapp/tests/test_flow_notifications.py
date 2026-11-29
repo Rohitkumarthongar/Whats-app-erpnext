@@ -203,3 +203,28 @@ class TestFlowNotifications(FrappeTestCase):
 			fn.apply_reply(msg)
 		self.assertEqual(seen, {"user": approver, "action": "Approve"})
 		self.assertEqual(frappe.session.user, "Administrator")
+
+
+class TestCreatedSubmittedNames(FrappeTestCase):
+	def _doc(self, **kw):
+		doc = frappe.new_doc("ToDo")
+		doc.update(kw)
+		return doc
+
+	def test_created_and_submitted_by_are_full_names(self):
+		doc = self._doc(owner="Administrator", modified_by="Administrator", docstatus=1)
+		full = frappe.utils.get_fullname("Administrator")
+		self.assertEqual(fn.template_value(doc, "created_by_name"), full)
+		self.assertEqual(fn.template_value(doc, "submitted_by_name"), full)
+
+	def test_submitted_by_is_dash_before_submit(self):
+		doc = self._doc(owner="Administrator", modified_by="Administrator", docstatus=0)
+		self.assertEqual(fn.template_value(doc, "submitted_by_name"), "-")
+
+	def test_validation_accepts_the_virtual_variables(self):
+		_template("flow_test_names", "Order {{name}} done. Created by {{created_by_name}}. Submitted by {{submitted_by_name}}. Thank you.")
+		settings = frappe.get_single("WhatsApp Settings")
+		settings.set("flow_notifications", [])
+		settings.append("flow_notifications", {"reference_doctype": "Sales Order", "event": "Submit", "whatsapp_template": "flow_test_names", "roles": "Accounts Manager"})
+		fn.validate_flow_notifications(settings.flow_notifications)
+		frappe.db.rollback()

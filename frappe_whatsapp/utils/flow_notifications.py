@@ -55,7 +55,7 @@ def validate_flow_notifications(rows):
 			if not frappe.db.exists("DocType", "WhatsApp Templates") or not frappe.db.exists("WhatsApp Templates", row.whatsapp_template):
 				frappe.throw(_("{0}: WhatsApp Template {1} not found. Fetch templates from Meta first.").format(label, frappe.bold(row.whatsapp_template)))
 			body = frappe.db.get_value("WhatsApp Templates", row.whatsapp_template, "template") or ""
-			missing = [v for v in _template_variables(body) if not v.isdigit() and v != "name" and not meta.has_field(v) and v not in ("owner", "modified_by", "creation", "modified")]
+			missing = [v for v in _template_variables(body) if not v.isdigit() and v != "name" and not meta.has_field(v) and v not in ("owner", "modified_by", "creation", "modified") + VIRTUAL_VARIABLES]
 			if missing:
 				frappe.throw(_("{0}: template variables {1} are not fields of {2}.").format(label, ", ".join(missing), row.reference_doctype))
 		if cint(row.enabled) and not (row.employee or row.designations or row.roles or row.mobile_field or row.notify_owner):
@@ -230,9 +230,20 @@ def _template_variables(body):
 	return seen
 
 
+# Virtual template variables, so a message can name who created and who submitted the document.
+# Frappe keeps no "submitted by"; on a submitted document `modified_by` is the submitter.
+CREATED_BY_NAME = "created_by_name"
+SUBMITTED_BY_NAME = "submitted_by_name"
+VIRTUAL_VARIABLES = (CREATED_BY_NAME, SUBMITTED_BY_NAME)
+
+
 def template_value(doc, field):
 	if field in ("owner", "modified_by"):
 		value = get_fullname(doc.get(field))
+	elif field == CREATED_BY_NAME:
+		value = get_fullname(doc.get("owner"))
+	elif field == SUBMITTED_BY_NAME:
+		value = get_fullname(doc.get("modified_by")) if doc.get("docstatus") == 1 else ""
 	elif field == "name":
 		value = doc.name
 	else:
