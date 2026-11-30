@@ -55,7 +55,7 @@ def validate_flow_notifications(rows):
 			if not frappe.db.exists("DocType", "WhatsApp Templates") or not frappe.db.exists("WhatsApp Templates", row.whatsapp_template):
 				frappe.throw(_("{0}: WhatsApp Template {1} not found. Fetch templates from Meta first.").format(label, frappe.bold(row.whatsapp_template)))
 			body = frappe.db.get_value("WhatsApp Templates", row.whatsapp_template, "template") or ""
-			missing = [v for v in _template_variables(body) if not v.isdigit() and v != "name" and not meta.has_field(v) and v not in ("owner", "modified_by", "creation", "modified")]
+			missing = [v for v in _template_variables(body) if not v.isdigit() and v != "name" and not meta.has_field(v) and v not in ("owner", "modified_by", "creation", "modified") + VIRTUAL_VARIABLES]
 			if missing:
 				frappe.throw(_("{0}: template variables {1} are not fields of {2}.").format(label, ", ".join(missing), row.reference_doctype))
 		if cint(row.enabled) and not (row.employee or row.designations or row.roles or row.mobile_field or row.notify_owner):
@@ -176,7 +176,7 @@ def resolve_recipients(doc, rule):
 			filters={"status": "Active", "designation": ["in", designations]},
 			fields=["user_id", "cell_number"],
 		):
-			out.append({"user": emp.user_id, "phone": emp.cell_number})
+			out.append({"user": emp.user_id, "phone": emp.cell_number, "via": "group"})
 	roles = _lines(rule.roles)
 	if roles:
 		users = set(
@@ -189,11 +189,16 @@ def resolve_recipients(doc, rule):
 		):
 			if user.name in ("Administrator", "Guest"):
 				continue
-			out.append({"user": user.name, "phone": _employee_phone(user.name) or user.mobile_no})
+			out.append({"user": user.name, "phone": _employee_phone(user.name) or user.mobile_no, "via": "group"})
 	if rule.mobile_field and doc.get(rule.mobile_field):
 		out.append({"user": None, "phone": doc.get(rule.mobile_field)})
 	if cint(rule.notify_owner) and doc.owner not in ("Administrator", "Guest"):
 		out.append({"user": doc.owner, "phone": _employee_phone(doc.owner) or frappe.db.get_value("User", doc.owner, "mobile_no")})
+	if rule.get("event") == "Workflow State":
+		# a document sent for approval to one chosen person: only that approver is told (see approver_choice)
+		from frappe_whatsapp.utils.approver_choice import narrow_recipients
+
+		out = narrow_recipients(doc, rule, out)
 	for r in out:
 		r["phone"] = normalize_phone(r.get("phone"))
 	return out
@@ -225,9 +230,20 @@ def _template_variables(body):
 	return seen
 
 
+# Virtual template variables, so a message can name who created and who submitted the document.
+# Frappe keeps no "submitted by"; on a submitted document `modified_by` is the submitter.
+CREATED_BY_NAME = "created_by_name"
+SUBMITTED_BY_NAME = "submitted_by_name"
+VIRTUAL_VARIABLES = (CREATED_BY_NAME, SUBMITTED_BY_NAME)
+
+
 def template_value(doc, field):
 	if field in ("owner", "modified_by"):
 		value = get_fullname(doc.get(field))
+	elif field == CREATED_BY_NAME:
+		value = get_fullname(doc.get("owner"))
+	elif field == SUBMITTED_BY_NAME:
+		value = get_fullname(doc.get("modified_by")) if doc.get("docstatus") == 1 else ""
 	elif field == "name":
 		value = doc.name
 	else:
