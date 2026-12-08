@@ -209,7 +209,7 @@ class WhatsAppMessage(Document):
             },
         }
 
-        from frappe_whatsapp.utils import template_params
+        from frappe_whatsapp.utils import flow_notifications, template_params
 
         parameters = []
         template_parameters = []
@@ -229,7 +229,8 @@ class WhatsAppMessage(Document):
         elif variables and sent_by_hand and not (template.field_names or template.sample_values):
             template_params.numbered_fields_error(template.name, variables)
         elif template.sample_values:
-            field_names = template.field_names.split(",") if template.field_names else template.sample_values.split(",")
+            # Field Names are typed one per line or comma separated
+            field_names = flow_notifications._lines(template.field_names or template.sample_values)
 
             if self.body_param is not None:
                 params = list(json.loads(self.body_param).values())
@@ -245,8 +246,9 @@ class WhatsAppMessage(Document):
 
             else:
                 ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
-                for field_name in field_names:
-                    value = ref_doc.get_formatted(field_name.strip())
+                for field_name in field_names[: len(variables) or None]:
+                    # never empty: Meta rejects the whole message
+                    value = flow_notifications.template_value(ref_doc, field_name)
                     parameters.append({"type": "text", "text": value})
                     template_parameters.append(value)
 
@@ -267,6 +269,13 @@ class WhatsAppMessage(Document):
             "type": "body",
             "parameters": parameters,
         })
+
+        # a PDF template sent from a document, with no file picked, carries that document
+        if template.header_type == "DOCUMENT" and not self.attach and self.reference_doctype and self.reference_name:
+            header, _filename = flow_notifications.document_header(
+                frappe.get_doc(self.reference_doctype, self.reference_name)
+            )
+            data["template"]["components"].append(header)
 
         if template.header_type:
             if self.attach:
