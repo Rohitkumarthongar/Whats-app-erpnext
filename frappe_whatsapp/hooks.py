@@ -16,6 +16,11 @@ try:
 except Exception:
     pass
 
+# Importing this file is not enough on a live site: Frappe reads hooks from its cache, so a web or background
+# process may never import it, and everyone with the approver role gets the email. Install it there as well.
+before_request = ["frappe_whatsapp.utils.approver_choice.apply_core_patch"]
+before_job = ["frappe_whatsapp.utils.approver_choice.apply_core_patch"]
+
 # Includes in <head>
 # ------------------
 

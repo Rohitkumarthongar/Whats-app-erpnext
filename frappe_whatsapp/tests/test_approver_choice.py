@@ -194,6 +194,13 @@ class TestNarrowRecipients(unittest.TestCase):
 
 
 class TestCorePatch(unittest.TestCase):
+	def test_the_filter_is_installed_in_every_request_and_background_job(self):
+		# on a live site hooks come from the cache, so hooks.py is not imported by the worker that sends the email
+		from frappe_whatsapp import hooks
+
+		for name in ("before_request", "before_job"):
+			self.assertIn("frappe_whatsapp.utils.approver_choice.apply_core_patch", getattr(hooks, name, []))
+
 	def test_frappes_email_list_is_narrowed_once_and_only_once(self):
 		from frappe.workflow.doctype.workflow_action import workflow_action
 
